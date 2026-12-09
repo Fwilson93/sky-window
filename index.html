@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Sky Window">
+<meta name="theme-color" content="#05070d">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Sky Window</title>
+<style>
+  :root { --fg: #e8ecf6; --dim: #8a93a8; --accent: #ffd27a; --panel: rgba(12,16,28,.82); --line: rgba(255,255,255,.12); }
+  body.red { --fg: #ff5a4a; --dim: #a83228; --accent: #ff6b55; --panel: rgba(20,0,0,.85); --line: rgba(255,60,40,.25); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #05070d; color: var(--fg); overflow: hidden;
+    font: 15px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; -webkit-user-select: none; user-select: none; touch-action: none; }
+  canvas#sky { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  .hud { position: fixed; pointer-events: none; }
+  #status { top: calc(env(safe-area-inset-top) + 10px); left: 14px; font-size: 12px; color: var(--dim); white-space: pre; text-shadow: 0 0 4px #000; }
+  #pointing { left: 50%; bottom: calc(env(safe-area-inset-bottom) + 22px); transform: translateX(-50%); text-align: center; text-shadow: 0 0 6px #000; max-width: 70vw; }
+  #pointing .n { font-size: 22px; font-weight: 600; color: var(--accent); }
+  #pointing .t { font-size: 13px; color: var(--dim); }
+  #toolbar { position: fixed; right: calc(env(safe-area-inset-right) + 12px); top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 10px; }
+  #toolbar button { width: 48px; height: 48px; border-radius: 24px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); font-size: 20px; display: grid; place-items: center; padding: 0; }
+  #toolbar button.on { border-color: var(--accent); color: var(--accent); }
+  #toolbar button svg { width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .panel { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+  #card { left: calc(env(safe-area-inset-left) + 14px); bottom: calc(env(safe-area-inset-bottom) + 14px); width: min(340px, 80vw); display: none; }
+  #card h2 { margin: 0 0 2px; font-size: 20px; color: var(--accent); }
+  #card .k { color: var(--dim); font-size: 13px; margin-bottom: 8px; }
+  #card table { border-collapse: collapse; font-size: 14px; } #card td { padding: 2px 12px 2px 0; } #card td:first-child { color: var(--dim); }
+  #card p { margin: 8px 0 0; font-size: 14px; }
+  .close { position: absolute; top: 8px; right: 10px; background: none; border: 0; color: var(--dim); font-size: 22px; }
+  #settings { right: calc(env(safe-area-inset-right) + 74px); top: 50%; transform: translateY(-50%); width: min(380px, 84vw); max-height: 86vh; overflow: auto; display: none; touch-action: pan-y; }
+  #settings h3 { margin: 0 0 10px; font-size: 17px; }
+  #settings h4 { margin: 16px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); }
+  #settings label { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; font-size: 15px; }
+  #settings input[type=range] { width: 150px; accent-color: var(--accent); }
+  #settings input[type=number] { width: 96px; background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; font-size: 15px; }
+  #settings input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); }
+  .btn { background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font-size: 14px; }
+  .btn.primary { border-color: var(--accent); color: var(--accent); }
+  .note { color: var(--dim); font-size: 12.5px; margin: 4px 0; }
+  #start { position: fixed; inset: 0; display: grid; place-items: center; background: radial-gradient(ellipse at 50% 40%, #0f1730, #05070d 70%); z-index: 10; }
+  #start .box { text-align: center; max-width: 520px; padding: 24px; }
+  #start h1 { font-size: 40px; margin: 0 0 8px; font-weight: 700; letter-spacing: -.01em; }
+  #start p { color: var(--dim); margin: 0 0 24px; }
+  #start button { font-size: 18px; padding: 14px 30px; border-radius: 30px; border: 1px solid var(--accent); background: transparent; color: var(--accent); }
+  #align { left: 50%; top: calc(env(safe-area-inset-top) + 14px); transform: translateX(-50%); display: none; text-align: center; width: min(520px, 90vw); }
+  #align .row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }
+  #facedot { position: fixed; left: 14px; bottom: calc(env(safe-area-inset-bottom) + 14px); font-size: 12px; color: var(--dim); pointer-events: none; }
+  #card[style*="block"] ~ #facedot { display: none; }
+  video#cam { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="sky"></canvas>
+<div id="status" class="hud"></div>
+<div id="pointing" class="hud"></div>
+<div id="facedot" class="hud"></div>
+
+<div id="toolbar">
+  <button id="bLayers" title="Constellations"><svg viewBox="0 0 24 24"><path d="M4 18 9 9l6 4 5-9"/><circle cx="4" cy="18" r="1.6"/><circle cx="9" cy="9" r="1.6"/><circle cx="15" cy="13" r="1.6"/><circle cx="20" cy="4" r="1.6"/></svg></button>
+  <button id="bFace" title="Face distance"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="9" cy="10.5" r=".8"/><circle cx="15" cy="10.5" r=".8"/><path d="M9 15.5c1.8 1.4 4.2 1.4 6 0"/></svg></button>
+  <button id="bAlign" title="Align with a real object"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg></button>
+  <button id="bRed" title="Night (red) mode"><svg viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></svg></button>
+  <button id="bSettings" title="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
+</div>
+
+<div id="card" class="panel"><button class="close" id="cardClose">×</button><div id="cardBody"></div></div>
+
+<div id="align" class="panel">
+  <div id="alignMsg"></div>
+  <div class="row" id="alignChoices"></div>
+  <div class="row"><button class="btn primary" id="alignLock" style="display:none">Lock — it's in the circle</button><button class="btn" id="alignCancel">Cancel</button></div>
+</div>
+
+<div id="settings" class="panel">
+  <button class="close" id="setClose">×</button>
+  <h3>Settings</h3>
+  <h4>Show</h4>
+  <label>Constellation lines <input type="checkbox" id="sCon" checked></label>
+  <label>Constellation names <input type="checkbox" id="sConNames" checked></label>
+  <label>Star names <input type="checkbox" id="sStarNames" checked></label>
+  <label>Satellites (ISS etc.) <input type="checkbox" id="sSats" checked></label>
+  <label>Alt/az grid <input type="checkbox" id="sGrid"></label>
+  <label>Faintest stars <input type="range" id="sMag" min="2" max="6.2" step="0.1" value="5.5"></label>
+  <h4>Window scale</h4>
+  <label>Eye distance (no face tracking) <span><input type="range" id="sEye" min="10" max="80" step="1" value="40"> <span id="sEyeV"></span></span></label>
+  <label>Extra zoom <span><input type="range" id="sZoom" min="0" max="2" step="0.01" value="0"> <span id="sZoomV"></span></span></label>
+  <p class="note">Pinch on the sky also zooms. Zoom 1× means the screen is a true window: things line up exactly with the real sky around the edges.</p>
+  <label>Screen pixels per cm <input type="number" id="sPpcm" step="0.1"></label>
+  <p class="note">iPad Pro 13″ = 52.0. Leave it unless lines don't match the real sky's spacing.</p>
+  <h4>Face distance</h4>
+  <p class="note" id="faceNote"></p>
+  <label>I'm holding it at (cm) <input type="number" id="sCalCm" value="40" step="1"></label>
+  <button class="btn" id="sCal">Calibrate face distance now</button>
+  <h4>Compass</h4>
+  <label>Heading correction <span><input type="range" id="sYaw" min="-30" max="30" step="0.5" value="0"> <span id="sYawV"></span></span></label>
+  <h4>Location &amp; time</h4>
+  <label>Latitude <input type="number" id="sLat" step="0.0001"></label>
+  <label>Longitude <input type="number" id="sLon" step="0.0001"></label>
+  <button class="btn" id="sGps">Use GPS</button>
+  <label>Time offset (hours) <span><input type="range" id="sTime" min="-12" max="12" step="0.25" value="0"> <span id="sTimeV"></span></span></label>
+  <p class="note">Data: HYG star database v4.1 (CC BY-SA 4.0), d3-celestial constellation lines, CelesTrak satellite orbits.</p>
+</div>
+
+<div id="start"><div class="box">
+  <h1>Sky Window</h1>
+  <p>Hold the iPad up like a window. It uses your location, the motion sensors and the front camera (to judge how far away your face is). Nothing leaves the device.</p>
+  <button id="go">Start</button>
+  <p class="note" id="startNote" style="margin-top:18px"></p>
+</div></div>
+<video id="cam" playsinline muted></video>
+
+<script src="data.js"></script>
+<script src="astro.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/satellite.js@4.1.4/dist/satellite.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
