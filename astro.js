@@ -167,6 +167,60 @@
     out.push({ name: 'Moon', kind: 'moon', eq: norm(mEq), mag: -12.73 + 0.026 * (180 - elong * R2D) + 4e-9 * Math.pow(180 - elong * R2D, 4), distKm: Math.hypot(...mEq) * 6371, illum, waxing, info: INFO.Moon, sunEq: norm(sunEq) });
     return out;
   }
+
+  // Light-weight Sun: equatorial-of-date unit vector, ecliptic longitude (of date) and distance (AU)
+  function sunPosition(jd) {
+    const d = jd - 2451543.5, ecl = 23.4393 - 3.563e-7 * d;
+    const ws = 282.9404 + 4.70935e-5 * d, es = 0.016709 - 1.151e-9 * d, Ms = rev(356.047 + 0.9856002585 * d);
+    const o = orbit(0, 0, ws, 1, es, Ms);
+    return { eq: norm(eclToEq(o.x, o.y, 0, ecl)), lon: rev(o.lonv), r: o.r };
+  }
+
+  // Comet from MPC elements (J2000 ecliptic). Returns J2000 equatorial unit vector, distances and magnitude.
+  const K_GAUSS = 0.01720209895, EPS2000 = 23.4392911;
+  function cometPosition(c, jd) {
+    const dt = jd - c.T;
+    let xv, yv, r;
+    if (Math.abs(c.e - 1) < 1e-4) {
+      const W = 3 * K_GAUSS * dt / Math.sqrt(2 * c.q * c.q * c.q);
+      const Y = Math.cbrt(W / 2 + Math.sqrt(W * W / 4 + 1)), s = Y - 1 / Y;
+      const v = 2 * Math.atan(s); r = c.q * (1 + s * s);
+      xv = r * Math.cos(v); yv = r * Math.sin(v);
+    } else if (c.e < 1) {
+      const a = c.q / (1 - c.e), n = K_GAUSS / Math.pow(a, 1.5);
+      let M = (n * dt) % (2 * Math.PI); if (M > Math.PI) M -= 2 * Math.PI; if (M < -Math.PI) M += 2 * Math.PI;
+      let E = c.e > 0.8 ? (M >= 0 ? Math.PI : -Math.PI) * 0.5 + M * 0.5 : M;
+      for (let k = 0; k < 60; k++) { const f = E - c.e * Math.sin(E) - M, dE = f / (1 - c.e * Math.cos(E)); E -= dE; if (Math.abs(dE) < 1e-10) break; }
+      xv = a * (Math.cos(E) - c.e); yv = a * Math.sqrt(1 - c.e * c.e) * Math.sin(E); r = Math.hypot(xv, yv);
+    } else {
+      const a = c.q / (c.e - 1), n = K_GAUSS / Math.pow(a, 1.5), M = n * dt;
+      let H = Math.asinh(M / c.e);
+      for (let k = 0; k < 60; k++) { const f = c.e * Math.sinh(H) - H - M, dH = f / (c.e * Math.cosh(H) - 1); H -= dH; if (Math.abs(dH) < 1e-10) break; }
+      xv = a * (c.e - Math.cosh(H)); yv = a * Math.sqrt(c.e * c.e - 1) * Math.sinh(H); r = Math.hypot(xv, yv);
+    }
+    const v = Math.atan2(yv, xv) * R2D, vw = v + c.w;
+    const hx = r * (cosd(c.N) * cosd(vw) - sind(c.N) * sind(vw) * cosd(c.i));
+    const hy = r * (sind(c.N) * cosd(vw) + cosd(c.N) * sind(vw) * cosd(c.i));
+    const hz = r * sind(vw) * sind(c.i);
+    // geocentric Sun in J2000 ecliptic (remove precession in longitude)
+    const sun = sunPosition(jd), lon2000 = sun.lon - 1.396971 * (jd - 2451545) / 36525;
+    const gx = hx + sun.r * cosd(lon2000), gy = hy + sun.r * sind(lon2000), gz = hz;
+    const delta = Math.hypot(gx, gy, gz);
+    const eq = eclToEq(gx, gy, gz, EPS2000), helioEq = eclToEq(hx, hy, hz, EPS2000);
+    return { eq: norm(eq), helio: norm(helioEq), r, delta, mag: c.H + 5 * Math.log10(delta) + 2.5 * c.G * Math.log10(r) };
+  }
+  function parseMpcComets(txt) {
+    const out = [];
+    const re = /^\s*(\S+)\s+(\d{4})\s+(\d\d)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+\d{8}\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(.+?)(\s{2,}|$)/;
+    for (const line of txt.split(/\r?\n/)) {
+      const m = re.exec(line); if (!m) continue;
+      const y = +m[2], mo = +m[3], day = +m[4];
+      const T = Date.UTC(y, mo - 1, 1) / 86400000 + 2440587.5 + day - 1;
+      out.push({ T, q: +m[5], e: +m[6], w: +m[7], N: +m[8], i: +m[9], H: +m[10], G: +m[11], name: m[12].trim() });
+    }
+    return out;
+  }
+
   function norm(v) { const r = Math.hypot(v[0], v[1], v[2]); return [v[0] / r, v[1] / r, v[2] / r]; }
 
   function moonPhaseName(illum, waxing) {
@@ -178,5 +232,5 @@
 
   const CON_NAMES = { And: 'Andromeda', Ant: 'Antlia', Aps: 'Apus', Aqr: 'Aquarius', Aql: 'Aquila', Ara: 'Ara', Ari: 'Aries', Aur: 'Auriga', Boo: 'Boötes', Cae: 'Caelum', Cam: 'Camelopardalis', Cnc: 'Cancer', CVn: 'Canes Venatici', CMa: 'Canis Major', CMi: 'Canis Minor', Cap: 'Capricornus', Car: 'Carina', Cas: 'Cassiopeia', Cen: 'Centaurus', Cep: 'Cepheus', Cet: 'Cetus', Cha: 'Chamaeleon', Cir: 'Circinus', Col: 'Columba', Com: 'Coma Berenices', CrA: 'Corona Australis', CrB: 'Corona Borealis', Crv: 'Corvus', Crt: 'Crater', Cru: 'Crux', Cyg: 'Cygnus', Del: 'Delphinus', Dor: 'Dorado', Dra: 'Draco', Equ: 'Equuleus', Eri: 'Eridanus', For: 'Fornax', Gem: 'Gemini', Gru: 'Grus', Her: 'Hercules', Hor: 'Horologium', Hya: 'Hydra', Hyi: 'Hydrus', Ind: 'Indus', Lac: 'Lacerta', Leo: 'Leo', LMi: 'Leo Minor', Lep: 'Lepus', Lib: 'Libra', Lup: 'Lupus', Lyn: 'Lynx', Lyr: 'Lyra', Men: 'Mensa', Mic: 'Microscopium', Mon: 'Monoceros', Mus: 'Musca', Nor: 'Norma', Oct: 'Octans', Oph: 'Ophiuchus', Ori: 'Orion', Pav: 'Pavo', Peg: 'Pegasus', Per: 'Perseus', Phe: 'Phoenix', Pic: 'Pictor', Psc: 'Pisces', PsA: 'Piscis Austrinus', Pup: 'Puppis', Pyx: 'Pyxis', Ret: 'Reticulum', Sge: 'Sagitta', Sgr: 'Sagittarius', Sco: 'Scorpius', Scl: 'Sculptor', Sct: 'Scutum', Ser: 'Serpens', Sex: 'Sextans', Tau: 'Taurus', Tel: 'Telescopium', Tri: 'Triangulum', TrA: 'Triangulum Australe', Tuc: 'Tucana', UMa: 'Ursa Major', UMi: 'Ursa Minor', Vel: 'Vela', Vir: 'Virgo', Vol: 'Volans', Vul: 'Vulpecula' };
 
-  window.Astro = { D2R, R2D, julian, mul, apply, precessionMatrix, lstDeg, eqToEnuMatrix, radecToVec, refract, enuToAltAz, solarSystem, moonPhaseName, CON_NAMES, norm };
+  window.Astro = { D2R, R2D, julian, mul, apply, precessionMatrix, lstDeg, eqToEnuMatrix, radecToVec, refract, enuToAltAz, solarSystem, sunPosition, cometPosition, parseMpcComets, moonPhaseName, CON_NAMES, norm };
 })();

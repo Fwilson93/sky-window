@@ -4,6 +4,7 @@
 (function () {
   'use strict';
   const A = window.Astro, D2R = A.D2R, R2D = A.R2D;
+  window.SkyWindow = window.SkyWindow || {};
   const $ = (id) => document.getElementById(id);
   const canvas = $('sky'), ctx = canvas.getContext('2d');
 
@@ -17,7 +18,7 @@
     sats: store.get('sats', true), grid: store.get('grid', false), magLimit: store.get('magLimit', 5.5),
     eyeCm: store.get('eyeCm', 40), zoomLog: store.get('zoomLog', 0), ppcm: store.get('ppcm', 52.0),
     yaw: store.get('yaw', 0), red: store.get('red', false), face: store.get('face', true),
-    faceK: store.get('faceK', null), lat: store.get('lat', null), lon: store.get('lon', null), timeOff: 0,
+    faceK: store.get('faceK', null), geo: store.get('geo', true), comets: store.get('comets', true), meteors: store.get('meteors', true), lat: store.get('lat', null), lon: store.get('lon', null), timeOff: 0,
   };
   const save = (k) => store.set(k, S[k]);
 
@@ -151,6 +152,7 @@
     if (!navigator.geolocation) return;
     navigator.geolocation.watchPosition((p) => {
       S.lat = +p.coords.latitude.toFixed(5); S.lon = +p.coords.longitude.toFixed(5); gpsOK = true;
+      if (p.coords.altitude != null) window.SkyWindow.altM = p.coords.altitude;
       save('lat'); save('lon'); syncSettingsUI();
     }, () => {}, { enableHighAccuracy: true, maximumAge: 60000, timeout: 30000 });
   }
@@ -196,8 +198,62 @@
       const perp = Math.hypot(p.x - dot * sunEq[0], p.y - dot * sunEq[1], p.z - dot * sunEq[2]);
       const sunlit = !(dot < 0 && perp < 6371);
       const ce = Math.cos(look.elevation);
-      SAT.pos.push({ s, enu: [ce * Math.sin(look.azimuth), ce * Math.cos(look.azimuth), Math.sin(look.elevation)], range: look.rangeSat, sunlit, alt: Math.hypot(p.x, p.y, p.z) - 6371 });
+      const trail = [];
+      for (const dtS of [-90, -60, -30, 0, 30, 60, 90]) {
+        const d2 = new Date(date.getTime() + dtS * 1000), pv2 = satellite.propagate(s.rec, d2);
+        if (!pv2 || !pv2.position) continue;
+        const l2 = satellite.ecfToLookAngles(gd, satellite.eciToEcf(pv2.position, satellite.gstime(d2))), c2 = Math.cos(l2.elevation);
+        trail.push([c2 * Math.sin(l2.azimuth), c2 * Math.cos(l2.azimuth), Math.sin(l2.elevation)]);
+      }
+      SAT.pos.push({ s, enu: [ce * Math.sin(look.azimuth), ce * Math.cos(look.azimuth), Math.sin(look.elevation)], range: look.rangeSat, sunlit, alt: Math.hypot(p.x, p.y, p.z) - 6371, trail });
     }
+  }
+
+  // Visible-pass prediction: 30 s steps, a pass counts if part of it is above 10° while the
+  // satellite is sunlit and the observer's sky is dark (Sun below -6°).
+  let passCache = null;
+  async function predictPasses(hours, onlyBig) {
+    if (!SAT.list.length) return null;
+    if (passCache && Date.now() - passCache.t < 10 * 60e3 && passCache.timeOff === S.timeOff && passCache.lat === lat() && passCache.hours === hours && passCache.onlyBig === !!onlyBig) return passCache.passes;
+    const step = 30, n = Math.round(hours * 3600 / step), t0 = now().getTime() - 5 * 60e3;
+    const gd = { latitude: lat() * D2R, longitude: lon() * D2R, height: 0.05 };
+    const times = [], gmst = [], sunEq = [], sunUp = [];
+    for (let k = 0; k <= n; k++) {
+      const d = new Date(t0 + k * step * 1000), jd = A.julian(d), sp = A.sunPosition(jd);
+      times.push(d); gmst.push(satellite.gstime(d)); sunEq.push(sp.eq);
+      const enu = A.apply(A.eqToEnuMatrix(A.lstDeg(jd, lon()), lat()), sp.eq); sunUp.push(enu[2] > Math.sin(-6 * D2R));
+    }
+    const passes = [];
+    for (let si = 0; si < SAT.list.length; si++) {
+      const s = SAT.list[si];
+      if (onlyBig && !s.big) continue;
+      let cur = null;
+      for (let k = 0; k <= n; k++) {
+        const pv = satellite.propagate(s.rec, times[k]);
+        if (!pv || !pv.position || isNaN(pv.position.x)) { cur = null; continue; }
+        const look = satellite.ecfToLookAngles(gd, satellite.eciToEcf(pv.position, gmst[k]));
+        const el = look.elevation * R2D;
+        if (el >= 10) {
+          const p = pv.position, se = sunEq[k], dot = p.x * se[0] + p.y * se[1] + p.z * se[2];
+          const lit = !(dot < 0 && Math.hypot(p.x - dot * se[0], p.y - dot * se[1], p.z - dot * se[2]) < 6371);
+          const vis = lit && !sunUp[k];
+          if (vis) {
+            const az = look.azimuth * R2D;
+            if (!cur) cur = { name: s.name, start: times[k], startAz: az, maxAlt: -1 };
+            cur.end = times[k]; cur.endAz = az;
+            if (el > cur.maxAlt) { cur.maxAlt = el; const c = Math.cos(look.elevation); cur.peakEnu = [c * Math.sin(look.azimuth), c * Math.cos(look.azimuth), Math.sin(look.elevation)]; }
+            continue;
+          }
+        }
+        if (cur) { if (cur.maxAlt >= 15 && cur.end - cur.start >= 60e3) passes.push(cur); cur = null; }
+      }
+      if (cur && cur.maxAlt >= 15) passes.push(cur);
+      if (si % 8 === 7) await new Promise((r) => setTimeout(r, 0));
+    }
+    // ISS / Tiangong / Hubble first when simultaneous, otherwise chronological
+    passes.sort((a, b) => a.start - b.start);
+    passCache = { t: Date.now(), timeOff: S.timeOff, lat: lat(), hours, onlyBig: !!onlyBig, passes };
+    return passes;
   }
 
   // ---------- face distance (front camera + MediaPipe face landmarks) ----------
@@ -334,6 +390,11 @@
       }
     }
 
+    const api = { ctx, P, D, E, Ep, S, V, jd, date, w: V.w, h: V.h, zoom, sunAlt, now, lat, lon, located: S.lat !== null,
+      project, onScreen, label: (t, x, y, col, font, align) => label(t, x, y, col, font, align), addHit: (h) => V.hits.push(h) };
+    window.SkyWindow.api = api;
+    runLayers('sky', api);
+
     // stars
     const lim = S.magLimit + Math.min(1.5, Math.log2(zoom) * 0.8);
     const labelLim = 1.6 + Math.max(0, Math.log2(zoom)) * 1.3;
@@ -364,12 +425,21 @@
     // satellites
     if (S.sats) {
       for (const p of SAT.pos) {
-        if (!project(p.enu[0], p.enu[1], p.enu[2], D) || !onScreen(10)) continue;
         const vis = p.sunlit && sunAlt < -4;
+        if (vis && p.trail && p.trail.length > 1) {
+          ctx.strokeStyle = 'rgba(140,255,170,0.35)'; ctx.lineWidth = 1; ctx.setLineDash([3, 4]); ctx.beginPath();
+          let prev = false;
+          for (const t of p.trail) { const ok = project(t[0], t[1], t[2], D); if (ok && prev) ctx.lineTo(P.x, P.y); else if (ok) ctx.moveTo(P.x, P.y); prev = ok; }
+          ctx.stroke(); ctx.setLineDash([]);
+          // arrowhead at the leading end shows direction of travel
+          const a = p.trail[p.trail.length - 2], b = p.trail[p.trail.length - 1];
+          if (project(a[0], a[1], a[2], D)) { const ax = P.x, ay = P.y; if (project(b[0], b[1], b[2], D)) { const ang = Math.atan2(P.y - ay, P.x - ax); ctx.save(); ctx.translate(P.x, P.y); ctx.rotate(ang); ctx.fillStyle = 'rgba(140,255,170,0.6)'; ctx.beginPath(); ctx.moveTo(5, 0); ctx.lineTo(-4, -4); ctx.lineTo(-4, 4); ctx.fill(); ctx.restore(); } }
+        }
+        if (!project(p.enu[0], p.enu[1], p.enu[2], D) || !onScreen(10)) continue;
         ctx.fillStyle = vis ? 'rgba(140,255,170,0.95)' : 'rgba(140,255,170,0.35)';
         const r = p.s.big ? 3.5 : 2;
         ctx.fillRect(P.x - r, P.y - r, r * 2, r * 2);
-        if (p.s.big || zoom > 1.8) { ctx.fillStyle = vis ? 'rgba(160,255,190,0.95)' : 'rgba(160,255,190,0.45)'; ctx.font = (p.s.big ? '600 13px' : '11px') + ' -apple-system, system-ui, sans-serif'; ctx.fillText(p.s.name, P.x + 6, P.y - 5); }
+        if (p.s.big || vis || zoom > 1.8) { ctx.fillStyle = vis ? 'rgba(160,255,190,0.95)' : 'rgba(160,255,190,0.45)'; ctx.font = (p.s.big ? '600 13px' : '11px') + ' -apple-system, system-ui, sans-serif'; ctx.fillText(p.s.name, P.x + 6, P.y - 5); }
         V.hits.push({ x: P.x, y: P.y, r: 14, kind: 'sat', sat: p, pri: p.s.big ? 2 : 0.5 });
       }
     }
@@ -403,6 +473,7 @@
     }
 
     drawGround(D, sunAlt);
+    runLayers('horizon', api);
     drawReticle();
     updatePointing(D);
     drawSelected(D);
@@ -410,8 +481,11 @@
     requestAnimationFrame(draw);
   }
 
-  function label(t, x, y, col, font) {
-    ctx.font = font + ' -apple-system, system-ui, sans-serif'; ctx.textAlign = 'left';
+  function runLayers(stage, api) {
+    for (const L of window.SKY_LAYERS || []) if (L.stage === stage) { try { L.draw(api); } catch (e) { console.warn('layer', e); } }
+  }
+  function label(t, x, y, col, font, align) {
+    ctx.font = font + ' -apple-system, system-ui, sans-serif'; ctx.textAlign = align || 'left';
     ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.strokeText(t, x, y);
     ctx.fillStyle = col; ctx.fillText(t, x, y);
   }
@@ -502,6 +576,7 @@
   }
 
   function describe(h) {
+    if (h.custom) return h.custom;
     if (h.kind === 'body') {
       const b = h.b;
       const kind = b.kind === 'planet' ? 'Planet' : b.kind === 'moon' ? 'Moon · ' + A.moonPhaseName(b.illum, b.waxing) : 'Star';
@@ -561,7 +636,7 @@
     const t = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (S.timeOff ? ` (${S.timeOff > 0 ? '+' : ''}${S.timeOff}h)` : '');
     let mot = V.sensor ? (V.compassAcc != null ? `compass ±${Math.round(V.compassAcc)}°` : V.absolute ? 'compass ok' : 'no compass') : 'drag to look around';
     const eye = V.faceEyeM && S.face ? `eye ${Math.round(V.faceEyeM * 100)} cm (face)` : `eye ${Math.round(V.eyeM * 100)} cm (set)`;
-    const s = `${ll}\n${t} · ${mot}\n${eye} · view ${fovH.toFixed(0)}° wide${V.pinch * Math.pow(2, S.zoomLog) > 1.01 ? ' · zoomed' : ''}${SAT.err ? '\nsatellites: ' + SAT.err : ''}`;
+    const s = `${ll}\n${t} · ${mot}\n${eye} · view ${fovH.toFixed(0)}° wide${V.pinch * Math.pow(2, S.zoomLog) > 1.01 ? ' · zoomed' : ''}${SAT.err ? '\nsatellites: ' + SAT.err : ''}${S.geo && window.SkyExtras && window.SkyExtras.GEO.status === 'loading' ? '\nloading nearby towns & landmarks…' : ''}${S.geo && window.SkyExtras && window.SkyExtras.GEO.inside ? `\nyou're inside ${window.SkyExtras.GEO.inside.name}'s light dome — only bright stars will show` : ''}`;
     if (s !== statusTxt) { $('status').textContent = s; statusTxt = s; }
     const fd = FACE.status === 'on' ? (performance.now() - FACE.lastSeen < 1500 ? '' : 'looking for your face…') : '';
     $('facedot').textContent = fd;
@@ -578,7 +653,9 @@
     if (d.mag !== undefined) rows.push(['Brightness', 'mag ' + d.mag.toFixed(1)]);
     rows.push(['Position', `${aa.az.toFixed(1)}° az, ${aa.alt.toFixed(1)}° up`]);
     let note = '';
-    if (h.kind === 'body') {
+    if (h.custom) {
+      rows.push(...(h.custom.rows || [])); note = h.custom.note || '';
+    } else if (h.kind === 'body') {
       const b = h.b;
       if (b.distAU) rows.push(['Distance', b.distAU < 2 ? `${(b.distAU * 149.6).toFixed(1)} million km` : `${b.distAU.toFixed(2)} AU (${(b.distAU * 8.317).toFixed(0)} light-min)`]);
       if (b.distKm) rows.push(['Distance', `${Math.round(b.distKm).toLocaleString()} km`]);
@@ -675,11 +752,13 @@
   $('bLayers').onclick = () => { S.con = !S.con; S.conNames = S.con; save('con'); save('conNames'); syncToolbar(); syncSettingsUI(); };
   $('bRed').onclick = () => { S.red = !S.red; save('red'); syncToolbar(); };
   $('bFace').onclick = () => { S.face = !S.face; save('face'); if (S.face) startFace(); else stopFace(); syncToolbar(); syncSettingsUI(); };
+  $('bTonight').onclick = () => { const t = $('tonight'); if (t.style.display === 'block') t.style.display = 'none'; else window.SkyExtras.openTonight(); };
+  $('tonightClose').onclick = () => { $('tonight').style.display = 'none'; };
   $('bSettings').onclick = () => { const s = $('settings'); s.style.display = s.style.display === 'block' ? 'none' : 'block'; syncSettingsUI(); };
   $('setClose').onclick = () => { $('settings').style.display = 'none'; };
 
   function syncSettingsUI() {
-    $('sCon').checked = S.con; $('sConNames').checked = S.conNames; $('sStarNames').checked = S.starNames; $('sSats').checked = S.sats; $('sGrid').checked = S.grid;
+    $('sCon').checked = S.con; $('sConNames').checked = S.conNames; $('sStarNames').checked = S.starNames; $('sSats').checked = S.sats; $('sGrid').checked = S.grid; $('sGeo').checked = S.geo; $('sComets').checked = S.comets; $('sMeteors').checked = S.meteors; if (document.activeElement !== $('sTime')) $('sTime').value = Math.max(-12, Math.min(12, S.timeOff));
     $('sMag').value = S.magLimit; $('sEye').value = S.eyeCm; $('sEyeV').textContent = S.eyeCm + ' cm';
     $('sZoom').value = S.zoomLog; $('sZoomV').textContent = Math.pow(2, S.zoomLog).toFixed(1) + '×';
     $('sYaw').value = S.yaw; $('sYawV').textContent = (S.yaw > 0 ? '+' : '') + S.yaw + '°';
@@ -697,6 +776,10 @@
   bind('sStarNames', 'change', (e) => { S.starNames = e.target.checked; save('starNames'); });
   bind('sSats', 'change', (e) => { S.sats = e.target.checked; save('sats'); if (S.sats && !SAT.list.length) loadSats(); });
   bind('sGrid', 'change', (e) => { S.grid = e.target.checked; save('grid'); });
+  bind('sGeo', 'change', (e) => { S.geo = e.target.checked; save('geo'); });
+  bind('sComets', 'change', (e) => { S.comets = e.target.checked; save('comets'); if (S.comets) window.SkyExtras.loadComets(); });
+  bind('sMeteors', 'change', (e) => { S.meteors = e.target.checked; save('meteors'); });
+  bind('sTimeNow', 'click', () => { S.timeOff = 0; syncSettingsUI(); });
   bind('sMag', 'input', (e) => { S.magLimit = +e.target.value; save('magLimit'); });
   bind('sEye', 'input', (e) => { S.eyeCm = +e.target.value; V.eyeM = S.eyeCm / 100; save('eyeCm'); syncSettingsUI(); });
   bind('sZoom', 'input', (e) => { S.zoomLog = +e.target.value; save('zoomLog'); syncSettingsUI(); });
@@ -728,6 +811,7 @@
     startGps();
     if (S.face && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) startFace();
     if (S.sats) loadSats();
+    if (S.comets) window.SkyExtras.loadComets();
     try { if (navigator.wakeLock) await navigator.wakeLock.request('screen'); } catch (e) {}
     document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible') { try { await navigator.wakeLock?.request('screen'); } catch (e) {} } });
   };
@@ -737,5 +821,8 @@
   requestAnimationFrame(draw);
 
   // expose for debugging
-  window.SkyWindow = { S, V, SAT, FACE };
+  Object.assign(window.SkyWindow, { S, V, SAT, FACE, predictPasses,
+    setTimeOffset(hrs) { S.timeOff = Math.round(hrs * 100) / 100; syncSettingsUI(); },
+    selectDirection(enu, name) { V.selected = { enu, h: null }; $('card').style.display = 'none'; V.pinch = Math.max(V.pinch, 1); if (!V.sensor) { const aa = A.enuToAltAz(enu); V.manualAz = aa.az; V.manualAlt = aa.alt; } },
+  });
 })();

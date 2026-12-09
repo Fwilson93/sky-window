@@ -49,6 +49,12 @@
   #start h1 { font-size: 40px; margin: 0 0 8px; font-weight: 700; letter-spacing: -.01em; }
   #start p { color: var(--dim); margin: 0 0 24px; }
   #start button { font-size: 18px; padding: 14px 30px; border-radius: 30px; border: 1px solid var(--accent); background: transparent; color: var(--accent); }
+  #tonight { left: calc(env(safe-area-inset-left) + 14px); top: calc(env(safe-area-inset-top) + 14px); width: min(460px, 86vw); max-height: 84vh; overflow: auto; display: none; touch-action: pan-y; z-index: 3; }
+  #tonight h3 { margin: 0 0 6px; font-size: 18px; }
+  #tonight h4 { margin: 14px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); }
+  #tonight .row { padding: 7px 0; border-top: 1px solid var(--line); font-size: 14px; }
+  #tonight .row b { color: var(--fg); margin-right: 4px; } #tonight .row span { color: var(--dim); }
+  #tonight .row.go b { color: var(--accent); }
   #align { left: 50%; top: calc(env(safe-area-inset-top) + 14px); transform: translateX(-50%); display: none; text-align: center; width: min(520px, 90vw); }
   #align .row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }
   #facedot { position: fixed; left: 14px; bottom: calc(env(safe-area-inset-bottom) + 14px); font-size: 12px; color: var(--dim); pointer-events: none; }
@@ -65,6 +71,7 @@
 <div id="toolbar">
   <button id="bLayers" title="Constellations"><svg viewBox="0 0 24 24"><path d="M4 18 9 9l6 4 5-9"/><circle cx="4" cy="18" r="1.6"/><circle cx="9" cy="9" r="1.6"/><circle cx="15" cy="13" r="1.6"/><circle cx="20" cy="4" r="1.6"/></svg></button>
   <button id="bFace" title="Face distance"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="9" cy="10.5" r=".8"/><circle cx="15" cy="10.5" r=".8"/><path d="M9 15.5c1.8 1.4 4.2 1.4 6 0"/></svg></button>
+  <button id="bTonight" title="What's up tonight"><svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg></button>
   <button id="bAlign" title="Align with a real object"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg></button>
   <button id="bRed" title="Night (red) mode"><svg viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></svg></button>
   <button id="bSettings" title="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
@@ -78,6 +85,8 @@
   <div class="row"><button class="btn primary" id="alignLock" style="display:none">Lock — it's in the circle</button><button class="btn" id="alignCancel">Cancel</button></div>
 </div>
 
+<div id="tonight" class="panel"><button class="close" id="tonightClose">×</button><h3>Tonight</h3><div id="tonightBody"></div></div>
+
 <div id="settings" class="panel">
   <button class="close" id="setClose">×</button>
   <h3>Settings</h3>
@@ -87,6 +96,9 @@
   <label>Star names <input type="checkbox" id="sStarNames" checked></label>
   <label>Satellites (ISS etc.) <input type="checkbox" id="sSats" checked></label>
   <label>Alt/az grid <input type="checkbox" id="sGrid"></label>
+  <label>Towns, light glow &amp; landmarks <input type="checkbox" id="sGeo" checked></label>
+  <label>Comets <input type="checkbox" id="sComets" checked></label>
+  <label>Meteor shower radiants <input type="checkbox" id="sMeteors" checked></label>
   <label>Faintest stars <input type="range" id="sMag" min="2" max="6.2" step="0.1" value="5.5"></label>
   <h4>Window scale</h4>
   <label>Eye distance (no face tracking) <span><input type="range" id="sEye" min="10" max="80" step="1" value="40"> <span id="sEyeV"></span></span></label>
@@ -105,7 +117,9 @@
   <label>Longitude <input type="number" id="sLon" step="0.0001"></label>
   <button class="btn" id="sGps">Use GPS</button>
   <label>Time offset (hours) <span><input type="range" id="sTime" min="-12" max="12" step="0.25" value="0"> <span id="sTimeV"></span></span></label>
-  <p class="note">Data: HYG star database v4.1 (CC BY-SA 4.0), d3-celestial constellation lines, CelesTrak satellite orbits.</p>
+  <button class="btn" id="sTimeNow">Back to now</button>
+  <p class="note">Towns and landmarks come from OpenStreetMap: the app sends your approximate location (to 0.1°) to overpass-api.de once and caches the result.</p>
+  <p class="note">Data: HYG star database v4.1 (CC BY-SA 4.0), d3-celestial constellation lines, CelesTrak satellite orbits, Minor Planet Center comet orbits, OpenStreetMap (ODbL).</p>
 </div>
 
 <div id="start"><div class="box">
@@ -119,6 +133,7 @@
 <script src="data.js"></script>
 <script src="astro.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/satellite.js@4.1.4/dist/satellite.min.js"></script>
+<script src="extras.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
