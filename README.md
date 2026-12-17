@@ -9,6 +9,7 @@ The screen works like a real window. The app works out how far your eyes are fro
 - `app.js`: sensors, face distance, drawing and the controls
 - `astro.js`: sidereal time, precession, refraction, and Sun/Moon/planet positions (Schlyter's method, accurate to about 1–2 arcminutes)
 - `data.js`: 6,317 naked-eye stars from HYG v4.1 (CC BY-SA 4.0) and constellation lines from d3-celestial (BSD)
+- `hud.js`: viewfinder HUD mode (labels-only display, WebSocket pose feed)
 - `extras.js`: horizon towns, light domes and landmarks; comets; meteor showers; the Tonight panel
 - Downloaded when the app runs, then cached:
   - **Satellite orbits** from CelesTrak (refreshed every 12 hours), calculated with satellite.js
@@ -34,5 +35,6 @@ iPad Safari only gives a page access to the motion sensors, GPS and camera over 
 - **Horizon:** orange domes show glow from nearby towns (estimated with Walker's law: population × distance^-2.5). Red markers are tall masts, towers and buildings, and green ones are hills. Tap any of them for distance and height.
 - **Satellites** that are lit by the Sun while your sky is dark are drawn bright, with a dashed trail and an arrow showing which way they're moving.
 - **Meteor showers** that are active show a pink starburst at their radiant. Tap it for peak date and expected rates.
+- **Viewfinder (HUD) mode** (camera-shaped button): previews the planned sighting-tube heads-up display. It labels only what's inside the central circle. See [viewfinder/DESIGN.md](viewfinder/DESIGN.md) for the hardware design and the pose-feed format.
 - **Align:** if labels sit sideways from the real sky (iPad compasses are often 5–15° out, worse near metal), tap the align button, pick a bright object you can see, put it in the circle and tap Lock.
 - **Calibrate face distance:** in Settings, hold the iPad at a distance you've measured (40 cm, say) and tap Calibrate. Until you do, it assumes an average gap between the eyes.

@@ -68,7 +68,7 @@
     eyeM: S.eyeCm / 100, faceEyeM: null, pinch: 1,
     W: null, E: null, Ep: null, hits: [], pointing: null, selected: null,
   };
-  const deff = () => (V.faceEyeM && S.face ? V.faceEyeM : V.eyeM) * Math.pow(2, S.zoomLog) * V.pinch;
+  const deff = () => (window.SkyWindow.deffOverride ? window.SkyWindow.deffOverride(V) : (V.faceEyeM && S.face ? V.faceEyeM : V.eyeM) * Math.pow(2, S.zoomLog) * V.pinch);
 
   function resize() {
     V.dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -305,7 +305,11 @@
     V.Ep = A.eqToEnuMatrix(lst, lat());                // equatorial-of-date -> ENU
     V.E = A.mul(V.Ep, A.precessionMatrix(jd));          // J2000 -> ENU
     let R;
-    if (V.sensor && V.qTarget) {
+    const ext = window.SkyWindow.extPose;
+    if (ext && performance.now() - ext.t < 3000) {
+      // pointing from an external source (e.g. a plate solver): already in the display's frame
+      R = ext.q ? quatToMat(ext.q) : poseFromRaDec(ext); V.W = transpose(R);
+    } else if (V.sensor && V.qTarget) {
       V.q = slerp(V.q, V.qTarget, 0.35);
       R = quatToMat(V.q);
       // device -> screen: rotate about z by the UI rotation
@@ -316,6 +320,17 @@
       R = manualMat(); V.W = transpose(R);
     }
     return { jd, lst };
+  }
+  // Display pose from the J2000 RA/Dec of the view centre and roll (position angle of display-up, N through E)
+  function poseFromRaDec(p) {
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const f = A.radecToVec(p.ra, p.dec);
+    let n = [-f[2] * f[0], -f[2] * f[1], 1 - f[2] * f[2]];
+    const nl = Math.hypot(n[0], n[1], n[2]); n = nl < 1e-9 ? [1, 0, 0] : n.map((v) => v / nl);
+    const e = cross(n, f), th = (p.roll || 0) * D2R;
+    const u = [0, 1, 2].map((k) => n[k] * Math.cos(th) + e[k] * Math.sin(th));
+    const fE = A.apply(V.E, f), uE = A.apply(V.E, u), r = cross(fE, uE);
+    return [r[0], uE[0], -fE[0], r[1], uE[1], -fE[1], r[2], uE[2], -fE[2]];
   }
   function transpose(m) { return [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]; }
 
@@ -391,7 +406,7 @@
     }
 
     const api = { ctx, P, D, E, Ep, S, V, jd, date, w: V.w, h: V.h, zoom, sunAlt, now, lat, lon, located: S.lat !== null,
-      project, onScreen, label: (t, x, y, col, font, align) => label(t, x, y, col, font, align), addHit: (h) => V.hits.push(h) };
+      project, onScreen, describe, label: (t, x, y, col, font, align) => label(t, x, y, col, font, align), addHit: (h) => V.hits.push(h) };
     window.SkyWindow.api = api;
     runLayers('sky', api);
 
@@ -478,6 +493,7 @@
     updatePointing(D);
     drawSelected(D);
     updateStatus(date, fovH, D);
+    runLayers('post', api);
     requestAnimationFrame(draw);
   }
 
@@ -809,7 +825,7 @@
     }
     $('start').style.display = 'none';
     startGps();
-    if (S.face && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) startFace();
+    if (S.face && !window.SkyWindow.deffOverride && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) startFace();
     if (S.sats) loadSats();
     if (S.comets) window.SkyExtras.loadComets();
     try { if (navigator.wakeLock) await navigator.wakeLock.request('screen'); } catch (e) {}
@@ -821,7 +837,7 @@
   requestAnimationFrame(draw);
 
   // expose for debugging
-  Object.assign(window.SkyWindow, { S, V, SAT, FACE, predictPasses,
+  Object.assign(window.SkyWindow, { S, V, SAT, FACE, predictPasses, save, syncSettingsUI, startFace, stopFace,
     setTimeOffset(hrs) { S.timeOff = Math.round(hrs * 100) / 100; syncSettingsUI(); },
     selectDirection(enu, name) { V.selected = { enu, h: null }; $('card').style.display = 'none'; V.pinch = Math.max(V.pinch, 1); if (!V.sensor) { const aa = A.enuToAltAz(enu); V.manualAz = aa.az; V.manualAlt = aa.alt; } },
   });
